@@ -7,6 +7,7 @@ import threading
 import os
 import time
 import re
+import json
 
 # Aapki Details
 TOKEN = "8350483074:AAF0IqJtQGZAl4v0UT5cVzY2VArMzpgHYPc" 
@@ -15,11 +16,34 @@ ADMIN_ID = 1484173564
 bot = telebot.TeleBot(TOKEN)
 app = Flask(__name__)
 
-# Memory Storage
+# ================== PERMANENT DATABASE SETUP ================== #
+DB_FILE = "database.json"
+
 CHANNELS = {} 
 GEN_LINKS = {} 
 USER_STATES = {} 
-TEMP_BULK_CHANNELS = {} # Ek sath add karne wale channels ko temp save karne ke liye
+TEMP_BULK_CHANNELS = {} 
+
+def load_data():
+    global CHANNELS, GEN_LINKS
+    if os.path.exists(DB_FILE):
+        try:
+            with open(DB_FILE, "r") as f:
+                data = json.load(f)
+                # JSON keys string ho jate hain, unhe wapas integer banana zaroori hai
+                CHANNELS = {int(k): v for k, v in data.get("channels", {}).items()}
+                GEN_LINKS = data.get("links", {})
+        except Exception as e:
+            print("Database load error:", e)
+
+def save_data():
+    with open(DB_FILE, "w") as f:
+        json.dump({"channels": CHANNELS, "links": GEN_LINKS}, f)
+
+# Server start hote hi purana data load karo
+load_data()
+
+# ============================================================= #
 
 VIDEO_URL = "https://files.catbox.moe/4hbu2q.mp4"
 CAPTION_TEMPLATE = """💎 𝗪𝗘𝗟𝗖𝗢𝗠𝗘 {name} 
@@ -41,7 +65,7 @@ CAPTION_TEMPLATE = """💎 𝗪𝗘𝗟𝗖𝗢𝗠𝗘 {name}
 📢 𝗡𝗶𝗰𝗵𝗲 𝗱𝗶𝘆𝗲 𝗴𝗮𝘆𝗲 𝘀𝗮𝗿𝗲 𝗰𝗵𝗮𝗻𝗻𝗲𝗹𝘀 𝗝𝗢𝗜𝗡 𝗸𝗮𝗿𝗻𝗮 𝗭𝗔𝗥𝗨𝗥𝗜 𝗵𝗮𝗶
 ━━━━━━━━━━━━━━━
 1️⃣ 𝗦𝗮𝗯𝗵𝗶 𝗰𝗵𝗮𝗻𝗻𝗲𝗹𝘀 𝗝𝗼𝗶𝗻 𝗸𝗮𝗿𝗲𝗶𝗻
-2️⃣ 𝗝𝗼𝗶𝗻 𝗸𝗲 𝗯𝗮𝗮𝗱 “✅ 𝗗𝗼𝗻𝗲 !!” 𝗯𝘂𝘁𝘁𝗼𝗻 𝗽𝗮𝗿 𝗰𝗹𝗶𝗰𝗸 𝗸𝗮𝗿𝗲𝗶𝗻
+2️⃣ 𝗝𝗼𝗶𝗻 𝗸𝗲 𝗯𝗮𝗮𝗱 "♻️ Try Again" 𝗯𝘂𝘁𝘁𝗼𝗻 𝗽𝗮𝗿 𝗰𝗹𝗶𝗰𝗸 𝗸𝗮𝗿𝗲𝗶𝗻
 ━━━━━━━━━━━━━━━"""
 
 # ================== BOSS ADMIN PANEL ================== #
@@ -51,17 +75,14 @@ def admin_panel(message):
     if message.from_user.id != ADMIN_ID: return
     
     markup = InlineKeyboardMarkup()
-    # Row 1: Add and Remove
     markup.row(
         InlineKeyboardButton("➕ Bulk Add Channels", callback_data="panel_bulk_add"),
         InlineKeyboardButton("➖ Remove Channel", callback_data="panel_rem")
     )
-    # Row 2: View and Stats
     markup.row(
         InlineKeyboardButton("📋 View Channels", callback_data="panel_view"),
         InlineKeyboardButton("📊 Stats", callback_data="panel_stats")
     )
-    # Row 3: Broadcast and Ban
     markup.row(
         InlineKeyboardButton("📢 Broadcast", callback_data="panel_broad"),
         InlineKeyboardButton("🚫 Ban User", callback_data="panel_ban")
@@ -93,17 +114,17 @@ def handle_admin_panel(call):
             return
         text = "📋 **Added Channels:**\n\n"
         for ch_id, data in CHANNELS.items():
-            text += f"ID: `{ch_id}` | Style: {data['color']} | Name: {data['name']}\n"
+            text += f"ID: `{ch_id}` | Name: {data['name']}\n"
         bot.send_message(call.message.chat.id, text, parse_mode="Markdown")
         
     elif action == "stats":
         bot.send_message(call.message.chat.id, "📊 **Bot Stats:**\n\nAbhi database connect nahi hai. (Temporary dummy description).\n\nTotal Users: 0")
         
     elif action == "broad":
-        bot.send_message(call.message.chat.id, "📊 **Broadcast logic:**\n\nAbhi database connected nahi hai isliye real broadcast available nahi hai. (Temporary dummy description).\n\nSent: 0 | Failed: 0")
+        bot.send_message(call.message.chat.id, "📊 **Broadcast logic:**\n\nAbhi database connected nahi hai isliye real broadcast available nahi hai.")
         
     elif action == "ban":
-        bot.send_message(call.message.chat.id, "🚫 **Ban User:**\n\nAbhi database feature connect nahi hai, isliye ban available nahi hai. (Temporary dummy description).")
+        bot.send_message(call.message.chat.id, "🚫 **Ban User:**\n\nAbhi database feature connect nahi hai.")
         
     bot.answer_callback_query(call.id)
 
@@ -111,7 +132,6 @@ def handle_admin_panel(call):
 def process_bulk_channel_ids(message):
     if message.from_user.id != ADMIN_ID: return
     
-    # Message se saare IDs nikalna (space aur new line se split karke)
     raw_text = message.text
     ids = re.split(r'[\s\n,]+', raw_text.strip())
     
@@ -133,16 +153,14 @@ def process_bulk_channel_ids(message):
                 success_channels[ch_id] = {"url": link, "name": chat.title}
             else:
                 failed_ids.append(cid)
-        except Exception as e:
-            failed_ids.append(cid) # Agar ID galat hui ya error aaya
+        except Exception:
+            failed_ids.append(cid)
             
     response_text = ""
     
-    # Jo failed ho gaye wo user ko dikhao
     if failed_ids:
         response_text += "❌ **Bot in channels me Admin NAHI hai ya ID galat hai:**\n" + "\n".join(failed_ids) + "\n\n"
         
-    # Jo pass ho gaye unke liye color pucho
     if success_channels:
         response_text += "✅ **Ye channels successfully Check ho gaye:**\n"
         for ch_id, data in success_channels.items():
@@ -151,7 +169,7 @@ def process_bulk_channel_ids(message):
         response_text += "\n🎨 **Ab in naye channels ke liye Button Color select karein:**"
         
         global TEMP_BULK_CHANNELS
-        TEMP_BULK_CHANNELS = success_channels # Temp mein save kar diya color select hone tak
+        TEMP_BULK_CHANNELS = success_channels
         
         markup = InlineKeyboardMarkup()
         markup.add(
@@ -181,8 +199,9 @@ def save_bulk_color(call):
         }
         count += 1
         
-    TEMP_BULK_CHANNELS = {} # Clear temporary storage
-    bot.edit_message_text(f"✅ **Done!** {count} Channels successfully `{color_style}` color ke sath add ho gaye hain.", call.message.chat.id, call.message.message_id, parse_mode="Markdown")
+    TEMP_BULK_CHANNELS = {} 
+    save_data() # Data permanent save kar diya
+    bot.edit_message_text(f"✅ **Done!** {count} Channels successfully add ho gaye hain.", call.message.chat.id, call.message.message_id, parse_mode="Markdown")
 
 # --- REMOVE CHANNEL LOGIC ---
 @bot.callback_query_handler(func=lambda call: call.data.startswith('del_'))
@@ -191,6 +210,7 @@ def delete_channel(call):
     ch_id = int(call.data.split('_')[1])
     if ch_id in CHANNELS:
         del CHANNELS[ch_id]
+        save_data() # Update kiya database
         bot.edit_message_text("✅ Channel successfully removed!", call.message.chat.id, call.message.message_id)
 
 # ================== GETLINK FUNCTION ================== #
@@ -207,6 +227,7 @@ def process_genlink(message):
     
     code = ''.join(random.choices(string.ascii_letters + string.digits, k=10))
     GEN_LINKS[code] = {"message_id": message.message_id, "chat_id": message.chat.id}
+    save_data() # Link ko bhi save kar diya
     
     bot_info = bot.get_me()
     link = f"https://t.me/{bot_info.username}?start={code}"
@@ -232,17 +253,20 @@ def check_user_joined(user_id):
 
 def get_sub_keyboard(not_joined_channels):
     markup = InlineKeyboardMarkup()
-    
     temp_row = []
+    
+    # Buttons ko 2 ki line (pair) me add karne ka logic
     for i, ch_id in enumerate(not_joined_channels):
         data = CHANNELS[ch_id]
-        temp_row.append(InlineKeyboardButton(text=f"Join {data['name']}", url=data['url'], style=data['color']))
+        # Yahan se 'style' parameter hata diya hai API crash ko rokne ke liye
+        temp_row.append(InlineKeyboardButton(text=f"Join {data['name']}", url=data['url']))
         
         if len(temp_row) == 2 or (i == len(not_joined_channels) - 1 and not temp_row):
             markup.row(*temp_row)
             temp_row = []
     
-    markup.add(InlineKeyboardButton("✅ Done !!", callback_data="check_join", style="success"))
+    # Try Again Button (Jaisa aapne video mein dikhaya)
+    markup.add(InlineKeyboardButton("♻️ Try Again", callback_data="check_join"))
     return markup
 
 @bot.message_handler(commands=['start'])
@@ -258,6 +282,7 @@ def start_cmd(message):
         send_hidden_file(message.from_user.id, message.chat.id)
         return
 
+    # Video aur buttons bhejna
     bot.send_video(message.chat.id, video=VIDEO_URL, caption=caption, reply_markup=get_sub_keyboard(not_joined))
 
 @bot.callback_query_handler(func=lambda call: call.data == "check_join")
